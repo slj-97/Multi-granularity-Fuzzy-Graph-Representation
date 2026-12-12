@@ -2,7 +2,34 @@
 
 Experiment code for **Multi-Granularity Fuzzy Graph Representation (MG-FGR)**.
 
-MG-FGR constructs a fuzzy similarity graph, computes its max-min transitive closure, extracts multi-granularity lambda-cut partitions, and fuses the corresponding single-granularity indicator vectors into a traceable representation. The experiments reproduce the real-world disease-subtyping study and the manuscript figures/tables.
+MG-FGR constructs a fuzzy similarity graph, computes its max-min transitive closure, extracts multi-granularity lambda-cut partitions, and fuses the corresponding single-granularity indicator vectors into a traceable representation. The experiments cover Dermatology, Iris, Wine and Breast Cancer Wisconsin (Diagnostic).
+
+## Reproduce the four-dataset study
+
+Run these commands from the repository root after installing the pinned dependencies.
+The three additional datasets are bundled with scikit-learn 1.8.0. See the
+study notes in `extended/README.md` for sources, loading details and record formats.
+
+```bash
+python -m unittest discover -s tests -v
+python verify_results.py
+python extended/boundaries.py
+python extended/run.py --verify
+```
+
+The extension contains 6,600 fits across 38 selected layers, five weighting
+rules, one or ten starts and 50 seeds per configuration. It also checks exact
+recovery and 240 matrix perturbations. To repeat the fits, run
+`python extended/run.py` in a copy of the repository. This replaces the
+saved summaries, per-seed metrics and label arrays.
+
+- Tables 2, 4 and 5 use `extended/results/summary.json`. The full ablation
+  covers **all nine Dermatology layers**. See `extended/results/runs.csv`
+  and `extended/results/labels.npz` for individual runs.
+- Table 3 and Figures 2–7 use the Dermatology records and graphics at the
+  repository root. The earlier three-cut comparison in `results/ablation.json`
+  and its ranking in `results/verification.json` refer only to that subset.
+  Some configurations overlap with the extension.
 
 ## Repository Contents
 
@@ -15,8 +42,10 @@ MG-FGR constructs a fuzzy similarity graph, computes its max-min transitive clos
 
 ## Installation
 
-Run the commands below from the `code/` directory. Run the two verification
-commands before regenerating outputs to check the supplied records.
+Use the repository root for a Git checkout. In the journal supplement,
+run the original Dermatology commands inside `code/` and the
+`python extended/...` commands from its parent. See `START-HERE.txt`
+in the supplement for the complete sequence.
 
 Create a Python environment and install the dependencies:
 
@@ -109,22 +138,8 @@ Multi-Granularity Fuzzy Graph Representation with Exact Partition Recovery.
 
 The final bibliographic information can be added after publication.
 
-## Regenerate the manuscript from these records
+## Journal files
 
-When the manuscript source archive and this reproducibility archive are
-extracted into the same directory, the sibling `revision_tools/` directory
-contains the generator used for the submission. Run these commands from the
-common parent of `code/` and `revision_tools/`.
-
-```bash
-python code/run_section5_2.py
-python code/redraw_mgfgr_figures.py
-python code/verify_results.py
-python revision_tools/build_ijfis_manuscript.py
-pdflatex multi-granular11.19.tex
-pdflatex multi-granular11.19.tex
-```
-
-This refreshes the manuscript's tables, numeric commands and figure PDFs from
-`code/results/`. Running the generator rewrites the manuscript to the archived
-IJFIS revision, so retain later manual edits separately before regenerating.
+The separate journal supplement includes the manuscript generator and
+`START-HERE.txt`. To rebuild the manuscript, extract the supplement and
+the LaTeX source archive into the same directory and follow those instructions.

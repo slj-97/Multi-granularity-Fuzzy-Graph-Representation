@@ -12,3 +12,8 @@
 /figures/*.png binary
 /results/*.json -text
 /tables/*.tex -text
+/extended/*.py -text
+/extended/README.md -text
+/extended/results/*.json -text
+/extended/results/*.csv -text
+/extended/results/*.npz binary
