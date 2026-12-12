@@ -1,4 +1,5 @@
 """Regression checks for the manuscript construction and its recovery rule."""
+from fractions import Fraction
 import unittest
 import numpy as np
 from mgfgr import mgfgr_fusion, max_min_closure, single_granularity_vector
@@ -27,11 +28,47 @@ class GraphAndRecoveryTests(unittest.TestCase):
     def test_rule_without_weight_table_or_layer_count(self):
         A = np.array([[1., 1., 0.], [1., 1., 0.], [0., 0., 1.]])
         for cuts in ([A], [A, np.eye(3)], [np.ones((3,3)), A, np.eye(3)]):
-            weights = [1. / len(np.unique(M, axis=0)) for M in cuts]
-            V = sum(w*M for w,M in zip(weights,cuts))
-            b = .499 * min(weights)
-            for err in (b, -b, b * np.sign(np.arange(9).reshape(3,3)-4)):
-                np.testing.assert_array_equal(list(decode_reciprocal(V+err,b)), cuts)
+            weights = [Fraction(1, len(np.unique(M, axis=0))) for M in cuts]
+            b = .499 * float(min(weights))
+            for sign in (np.ones_like(A), -np.ones_like(A), np.sign(np.arange(9).reshape(3,3)-4)):
+                Y = np.empty_like(A)
+                for ij in np.ndindex(A.shape):
+                    v = sum((w for w, M in zip(weights, cuts) if M[ij]), Fraction())
+                    # Round endpoints inward so the stored observation obeys b.
+                    y = float(v + int(sign[ij]) * Fraction(b))
+                    if abs(Fraction(y) - v) > Fraction(b):
+                        y = float(np.nextafter(y, float(v)))
+                    self.assertLessEqual(abs(Fraction(y) - v), Fraction(b))
+                    Y[ij] = y
+                np.testing.assert_array_equal(list(decode_reciprocal(Y, b)), cuts)
+
+    def test_rule_does_not_invent_a_final_layer(self):
+        # A rounded-down prefix plus b used to leave a spurious diagonal.
+        A = np.eye(3)
+        A[0, 1] = A[1, 0] = 1
+        Y = A / 2
+        b = .0005
+        np.fill_diagonal(Y, .8338333333333333)
+        self.assertLess(abs(Fraction(float(Y[0, 0])) - Fraction(5, 6)), Fraction(b))
+        np.testing.assert_array_equal(list(decode_reciprocal(Y, b)), [A, np.eye(3)])
+
+    def test_rule_preserves_one_ulp_separation(self):
+        # The stored b is strictly below 1/6. Rounding 1+b up hides layer 2.
+        b = 1 / 6
+        Y = np.ones((3, 3))
+        np.fill_diagonal(Y, 7 / 6)
+        self.assertLess(Fraction(b), Fraction(1, 6))
+        self.assertLess(abs(Fraction(float(Y[0, 0])) - Fraction(4, 3)), Fraction(b))
+        np.testing.assert_array_equal(list(decode_reciprocal(Y, b)),
+                                      [np.ones_like(Y), np.eye(3)])
+
+    def test_rule_excludes_exact_ties(self):
+        b = .125
+        Y = np.array([[1.625, 1.125], [1.125, 1.625]])
+        np.testing.assert_array_equal(list(decode_reciprocal(Y, b)),
+                                      [np.ones_like(Y), np.eye(2)])
+        np.testing.assert_array_equal(list(decode_reciprocal(np.eye(2)/2, 0)),
+                                      [np.eye(2)])
 
     def test_rule_boundary_collision(self):
         A = np.array([[1., 1., 0.], [1., 1., 0.], [0., 0., 1.]])

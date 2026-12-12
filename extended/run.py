@@ -2,6 +2,7 @@
 import os
 for var in ('MKL_NUM_THREADS','OMP_NUM_THREADS','OPENBLAS_NUM_THREADS'):
     os.environ[var]='1'
+from fractions import Fraction
 from pathlib import Path
 import sys, csv, hashlib, json, platform
 import numpy as np
@@ -64,7 +65,24 @@ def checks(S,E,ls,layers,V,trial_seed):
     ws=1/np.asarray(blocks,dtype=float)
     np.testing.assert_array_equal(np.cumsum(ws),np.unique(V[V>0]))
     assert np.array_equal(np.searchsorted(np.cumsum(ws),V,side='right'),L)
-    assert rule_success(V, 0., layers)
+    # Audit the stored observations against the mathematical levels. Only
+    # the scorer uses the true partitions. Extrema suffice for each level.
+    levels = [Fraction(0)]
+    for q in blocks:
+        levels.append(levels[-1] + Fraction(1, q))
+
+    def check_bound(obs, b):
+        for i, value in enumerate(levels):
+            entries = obs[L == i]
+            if entries.size:
+                assert Fraction(float(entries.min())) >= value - Fraction(b)
+                assert Fraction(float(entries.max())) <= value + Fraction(b)
+
+    # A common bound for binary64 encoding alone, verified on every dataset.
+    encoding_bound = 1e-12
+    check_bound(V, encoding_bound)
+    assert encoding_bound < min(ws)/2
+    assert rule_success(V, encoding_bound, layers)
     hits={}
     trials={}
     delta=float(ws.min())
@@ -77,6 +95,7 @@ def checks(S,E,ls,layers,V,trial_seed):
         for _ in range(20):
             err=np.triu(rng.uniform(-b,b,V.shape))
             obs=V+err+np.triu(err,1).T
+            check_bound(obs, b)
             trials[key].append([
                 int(np.array_equal(np.searchsorted(mid,obs,side='right'),L)),
                 int(np.array_equal(ranks(obs,b),L)),
@@ -86,7 +105,7 @@ def checks(S,E,ls,layers,V,trial_seed):
     assert hits['0.24']==[20,20,20]
     assert hits['0.49'][0]==hits['0.49'][2]==20
     return dict(counts=blocks,thresholds=ls.tolist(),pairs=n*(n-1)//2,
-                exact_layers=len(blocks),minimum_weight=delta,
+                exact_layers=len(blocks),minimum_weight=delta,encoding_bound=encoding_bound,
                 noise_seed=trial_seed,decoder_order=["known","gap","reciprocal_rule"],
                 successes=hits,trial_successes=trials)
 

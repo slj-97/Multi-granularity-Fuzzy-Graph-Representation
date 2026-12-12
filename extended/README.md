@@ -55,6 +55,22 @@ quadratic time in the number of objects. Outside the certified range a
 malformed mask, a missing or extra layer, or any membership mismatch is
 scored as a failure. A decoder output alone does not certify correctness.
 
+### Numerical contract
+
+The decoder interprets Y and the supplied bound as binary64 values. It adds
+each reciprocal to the bound as an exact rational. For the strict comparison
+it uses the largest binary64 value at or below that rational threshold. This
+gives exactly the same decision on every stored entry as rational comparison,
+including equality. There is no added tolerance.
+
+The bound must cover all errors relative to the mathematical sum, including
+roundoff in encoding and storage. In the four runs without injected noise,
+we supply the same bound of 1e-12 for encoding alone. For perturbed matrices
+we use the stated b directly. The scorer checks both endpoints of the observed
+range at each true level against the exact rational level in every trial.
+The decoder has no access to these reference levels. The regression tests
+cover rounding in both directions and exact equality at a threshold.
+
 ## Commands
 
 - python extended/boundaries.py checks the three boundary collisions,

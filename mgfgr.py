@@ -16,6 +16,8 @@ governed by the neighbour count ``n_neighbors`` (k) -- that k, not sigma, is the
 method's real hyper-parameter.
 """
 
+from fractions import Fraction
+
 import numpy as np
 from scipy.spatial.distance import pdist, squareform
 from scipy.optimize import linear_sum_assignment
@@ -244,18 +246,27 @@ def decode_reciprocal(Y, bound):
 
     No weights, layer count, true cuts or minimum weight are inputs.
     Assumes unnormalised reciprocal block counts. Recovery is guaranteed
-    in exact arithmetic when bound < min(weight)/2. Invalid masks outside
-    the guarantee raise ValueError. A valid output alone is no certificate.
+    when bound < min(weight)/2 and covers all entrywise errors including
+    encoding and storage. Y and bound are interpreted as their stored
+    binary64 values. Threshold comparisons are exact for these inputs.
+    Invalid masks outside the guarantee raise ValueError. A valid output
+    alone is no certificate.
     """
     Y = np.asarray(Y, dtype=float)
     if Y.ndim != 2 or not len(Y) or Y.shape[0] != Y.shape[1] or not np.isfinite(Y).all():
         raise ValueError("expected a nonempty finite square matrix")
+    bound = float(bound)
     if not np.isfinite(bound) or bound < 0:
         raise ValueError("expected a finite nonnegative error bound")
     previous = 0
-    cumulative = 0.0
+    threshold = Fraction.from_float(bound)
     while True:
-        cut = Y > cumulative + bound
+        # For binary64 observations, Y > t iff Y > floor_binary64(t).
+        # Round down only when nearest rounding overshoots the exact t.
+        cutoff = float(threshold)
+        if Fraction.from_float(cutoff) > threshold:
+            cutoff = np.nextafter(cutoff, -np.inf)
+        cut = Y > cutoff
         if not cut.any():
             if not previous:
                 raise ValueError("no positive layer")
@@ -275,7 +286,7 @@ def decode_reciprocal(Y, bound):
         if count <= previous:
             raise ValueError("non-distinct layers")
         previous = count
-        cumulative += 1.0 / count
+        threshold += Fraction(1, count)
         yield cut
 
 

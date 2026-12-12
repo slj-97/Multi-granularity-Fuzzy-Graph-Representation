@@ -4,8 +4,8 @@
   "sklearn": "1.8.0",
   "scipy": "1.13.1",
   "sha256": {
-    "run.py": "191d427d7c93cace672051704fce5302dff49b08bd62781330c923034ae3d6ea",
-    "mgfgr.py": "38b877795dda5ec9c6be68b21e011d98cfb43475b8493c753e377bf642ce6e8d",
+    "run.py": "ee2a9a679c804e858d06a5f4254f9f0d927f4242760a7b12d279289d4006bc06",
+    "mgfgr.py": "13854d751500c8df33568e4c6b1cbc9979e2189863896ec99958f9af41408103",
     "run_section5_2.py": "ee7ebbdae5dc0f8d612ed74d785026dbecdd8c1d00bdbd660d4791af1dfc88ee"
   },
   "data": {
@@ -35,6 +35,7 @@
       "pairs": 66795,
       "exact_layers": 9,
       "minimum_weight": 0.0027397260273972603,
+      "encoding_bound": 1e-12,
       "noise_seed": 3900,
       "decoder_order": [
         "known",
@@ -885,6 +886,7 @@
       "pairs": 11175,
       "exact_layers": 12,
       "minimum_weight": 0.006711409395973154,
+      "encoding_bound": 1e-12,
       "noise_seed": 3901,
       "decoder_order": [
         "known",
@@ -1821,6 +1823,7 @@
       "pairs": 15753,
       "exact_layers": 10,
       "minimum_weight": 0.005649717514124294,
+      "encoding_bound": 1e-12,
       "noise_seed": 3902,
       "decoder_order": [
         "known",
@@ -2691,6 +2694,7 @@
       "pairs": 161596,
       "exact_layers": 7,
       "minimum_weight": 0.0017605633802816902,
+      "encoding_bound": 1e-12,
       "noise_seed": 3903,
       "decoder_order": [
         "known",

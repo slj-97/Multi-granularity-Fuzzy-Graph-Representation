@@ -100,7 +100,7 @@
   ],
   "noise_seed": 2026,
   "sha256": {
-    "mgfgr.py": "38b877795dda5ec9c6be68b21e011d98cfb43475b8493c753e377bf642ce6e8d",
+    "mgfgr.py": "13854d751500c8df33568e4c6b1cbc9979e2189863896ec99958f9af41408103",
     "run_section5_2.py": "ee7ebbdae5dc0f8d612ed74d785026dbecdd8c1d00bdbd660d4791af1dfc88ee",
     "data/dermatology.data": "fc08710b9bd014e6343506df99d9023cd46240a4a6e29fe249bcd9f2ee0765d6"
   }
