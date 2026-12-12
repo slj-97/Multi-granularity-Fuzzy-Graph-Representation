@@ -22,6 +22,7 @@ if not (BASE/'mgfgr.py').is_file():
 sys.path.insert(0,str(BASE))
 from mgfgr import gaussian_similarity,max_min_closure,select_lambdas,mgfgr_fusion,evaluate_clustering
 from run_section5_2 import load_dermatology
+from mgfgr import decode_reciprocal
 
 METRICS=['ARI','NMI','FMI','ACC']
 POWERS=[0,.5,1,1.5,2]
@@ -39,6 +40,17 @@ def ranks(A,b):
     out[order]=groups
     return out[:-1].reshape(A.shape)
 
+def rule_success(obs, bound, expected):
+    # Only the scorer sees the reference layers.
+    try:
+        decoded = list(decode_reciprocal(obs, bound))
+    except ValueError:
+        return False
+    return len(decoded) == len(expected) and all(
+        np.array_equal(x, y) for x, y in zip(decoded, expected)
+    )
+
+
 def checks(S,E,ls,layers,V,trial_seed):
     n=len(S)
     blocks=[]
@@ -52,32 +64,31 @@ def checks(S,E,ls,layers,V,trial_seed):
     ws=1/np.asarray(blocks,dtype=float)
     np.testing.assert_array_equal(np.cumsum(ws),np.unique(V[V>0]))
     assert np.array_equal(np.searchsorted(np.cumsum(ws),V,side='right'),L)
+    assert rule_success(V, 0., layers)
     hits={}
+    trials={}
     delta=float(ws.min())
     rng=np.random.default_rng(trial_seed)
     for ratio in [.24,.49,.51]:
         key=str(ratio)
         b=ratio*delta
         mid=(np.r_[0,np.cumsum(ws)[:-1]]+np.cumsum(ws))/2
-        success=[0,0]
+        trials[key]=[]
         for _ in range(20):
             err=np.triu(rng.uniform(-b,b,V.shape))
             obs=V+err+np.triu(err,1).T
-            success[0]+=int(np.array_equal(np.searchsorted(mid,obs,side='right'),L))
-            success[1]+=int(np.array_equal(ranks(obs,b),L))
-        hits[key]=success
-    assert hits['0.24']==[20,20] and hits['0.49'][0]==20
-    # Two chains on three objects give the same observation at each boundary.
-    def partition(labels):
-        a=np.array(labels)
-        return (a[:,None]==a).astype(float)
-    P=partition([0,0,1])
-    Q=partition([0,1,1])
-    assert not np.array_equal(P,Q)
-    assert np.max(abs((P+Q)/2-P))==.5
+            trials[key].append([
+                int(np.array_equal(np.searchsorted(mid,obs,side='right'),L)),
+                int(np.array_equal(ranks(obs,b),L)),
+                int(rule_success(obs,b,layers))
+            ])
+        hits[key]=np.sum(trials[key],axis=0).tolist()
+    assert hits['0.24']==[20,20,20]
+    assert hits['0.49'][0]==hits['0.49'][2]==20
     return dict(counts=blocks,thresholds=ls.tolist(),pairs=n*(n-1)//2,
                 exact_layers=len(blocks),minimum_weight=delta,
-                noise_seed=trial_seed,successes_known_unknown=hits)
+                noise_seed=trial_seed,decoder_order=["known","gap","reciprocal_rule"],
+                successes=hits,trial_successes=trials)
 
 def independent(y,z):
     tab=np.zeros((len(np.unique(y)),len(np.unique(y))),int)
@@ -158,7 +169,7 @@ def run(audit=False):
             assert report=={k:v for k,v in saved['data'][name].items() if k!='variants'}
         report['variants']=summary
         meta['data'][name]=report
-        print(name,counts,report['successes_known_unknown'],len(rows),'runs so far',flush=True)
+        print(name,counts,report['successes'],len(rows),'runs so far',flush=True)
     if audit:
         assert next(records,None) is None and set(stored.files)==set(labels)
         print('Verified all saved predictions, metrics, summaries, decoding tests and inputs')

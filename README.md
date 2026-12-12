@@ -19,7 +19,11 @@ python extended/run.py --verify
 
 The extension contains 6,600 fits across 38 selected layers, five weighting
 rules, one or ten starts and 50 seeds per configuration. It also checks exact
-recovery and 240 matrix perturbations. To repeat the fits, run
+recovery and compares three decoders on the same 240 matrix perturbations.
+The reciprocal-rule decoder reconstructs each weight from the recovered
+partition and needs no supplied weight list. Neighbour selection excludes
+self by row index, retaining distinct duplicate observations such as Iris
+rows 101 and 142 (zero-based). To repeat the fits, run
 `python extended/run.py` in a copy of the repository. This replaces the
 saved summaries, per-seed metrics and label arrays.
 

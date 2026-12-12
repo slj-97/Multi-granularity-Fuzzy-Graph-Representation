@@ -3,6 +3,49 @@ import unittest
 import numpy as np
 from mgfgr import mgfgr_fusion, max_min_closure, single_granularity_vector
 from run_section5_2 import fuzzy_cmeans
+from mgfgr import _other_neighbors, gaussian_similarity, decode_reciprocal
+
+
+class GraphAndRecoveryTests(unittest.TestCase):
+    def test_exclude_identity_even_when_zero_distances_tie(self):
+        X = np.array([[0.], [0.], [1.], [2.]])
+        d = np.abs(X - X.T)
+        for k in (1, 2, 3):
+            for i, row in enumerate(_other_neighbors(d, k)):
+                self.assertNotIn(i, row)
+                self.assertEqual(len(set(row)), k)
+                self.assertEqual(len(row), k)
+        self.assertEqual(gaussian_similarity(X, n_neighbors=1)[0, 1], 1.)
+
+    def test_iris_duplicate_edge(self):
+        from sklearn.datasets import load_iris
+        from sklearn.preprocessing import MinMaxScaler
+        X = MinMaxScaler().fit_transform(load_iris().data)
+        np.testing.assert_array_equal(X[101], X[142])
+        self.assertEqual(gaussian_similarity(X)[101, 142], 1.)
+
+    def test_rule_without_weight_table_or_layer_count(self):
+        A = np.array([[1., 1., 0.], [1., 1., 0.], [0., 0., 1.]])
+        for cuts in ([A], [A, np.eye(3)], [np.ones((3,3)), A, np.eye(3)]):
+            weights = [1. / len(np.unique(M, axis=0)) for M in cuts]
+            V = sum(w*M for w,M in zip(weights,cuts))
+            b = .499 * min(weights)
+            for err in (b, -b, b * np.sign(np.arange(9).reshape(3,3)-4)):
+                np.testing.assert_array_equal(list(decode_reciprocal(V+err,b)), cuts)
+
+    def test_rule_boundary_collision(self):
+        A = np.array([[1., 1., 0.], [1., 1., 0.], [0., 0., 1.]])
+        B = A[::-1, ::-1]
+        Y = (A+B)/4
+        self.assertFalse(np.array_equal(A,B))
+        for M in (A,B):
+            self.assertEqual(np.max(abs(Y-M/2)), .25)
+
+    def test_rule_invalid_inputs(self):
+        for Y,b in [(np.eye(2), -1.), (np.zeros((2,2)), 0.),
+                    (np.array([[1,1],[0,1]]), 0.), (np.ones((2,3)), 0.)]:
+            with self.assertRaises(ValueError):
+                list(decode_reciprocal(Y,b))
 
 
 class FuzzyCMeansTests(unittest.TestCase):

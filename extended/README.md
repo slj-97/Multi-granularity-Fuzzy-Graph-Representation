@@ -16,7 +16,9 @@ row order or class coding. The summary includes SHA-256 of scaled features and
 labels (C order, little-endian float64 followed by int64). The original code uses
 a local Gaussian scale at neighbour 7 and mutual edges, max-min closure,
 and 15 geometrically spaced target block counts. Exact distance ties follow
-NumPy's default argsort in the fixed input order. Each dataset is clustered
+NumPy's default argsort in the fixed input order. We exclude the row index
+explicitly before taking seven neighbours. In particular Iris rows 101 and
+142 (zero-based) are distinct objects at zero distance and are connected. Each dataset is clustered
 as a whole with the known class count. Cluster agreement is descriptive.
 
 ## Records
@@ -36,12 +38,26 @@ as a whole with the known class count. Cluster agreement is descriptive.
 - Matrix perturbations use a stream per dataset, seeds 3900 through 3903 in
   the order above. At each b/delta of 0.24, 0.49 and 0.51, 20 symmetric
   noise draws are generated. Successes are counts of fully correct chains
-  in the order [known weights, unknown weights with error bound]. The matrix
+  in the order [known weight list, gap decoder, reciprocal-rule decoder].
+  See decoder_order, successes and trial_successes (20 binary triples per
+  noise ratio). Each triple uses one common observation. The matrix
   is not clipped. Feature noise in the original study is a separate experiment.
+
+## Recovery using the reciprocal rule
+
+The generator decode_reciprocal(Y, bound) in mgfgr.py receives only the noisy
+matrix and a bound on entrywise errors. The assumed unnormalised weight is
+1/q for a layer with q blocks. Starting at a cumulative weight of zero, take
+entries strictly greater than the cumulative weight plus the bound. Stop
+when none pass. Count blocks in the recovered mask and add 1/q. Neither the
+number of layers nor their weights are inputs. Each valid layer requires
+quadratic time in the number of objects. Outside the certified range a
+malformed mask, a missing or extra layer, or any membership mismatch is
+scored as a failure. A decoder output alone does not certify correctness.
 
 ## Commands
 
-- python extended/boundaries.py checks the two indistinguishability examples,
+- python extended/boundaries.py checks the three boundary collisions,
   component sizes and the row-distance identity on every pair for reciprocal weights.
 - python extended/run.py --verify rebuilds each graph, checks recovery for every
   exponent, repeats the noise tests, checks input hashes and recomputes all four

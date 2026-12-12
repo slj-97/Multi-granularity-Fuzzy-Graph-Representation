@@ -33,6 +33,13 @@ from sklearn.cluster import KMeans
 # ---------------------------------------------------------------------------
 
 
+def _other_neighbors(dists, k):
+    """Keep the original distance tie order but always exclude the row index."""
+    n = len(dists)
+    order = np.argsort(dists, axis=1)
+    return order[order != np.arange(n)[:, None]].reshape(n, n - 1)[:, :k]
+
+
 def gaussian_similarity(X, sigma=None, n_neighbors=7, knn_sparsify=True):
     """Affinity graph for the MG-FGR pipeline.
 
@@ -63,15 +70,17 @@ def gaussian_similarity(X, sigma=None, n_neighbors=7, knn_sparsify=True):
     dists = squareform(pdist(X, metric="euclidean"))
 
     if sigma is None:
+        if n == 1:
+            return np.ones((1, 1))
         k = int(min(max(1, n_neighbors), n - 1))
-        # distance to the k-th nearest neighbour (column 0 is the self-distance)
+        # distance to the k-th nearest neighbour (one zero accounts for self)
         dist_sorted = np.sort(dists, axis=1)
         sigma_i = dist_sorted[:, k]
         sigma_i = np.maximum(sigma_i, 1e-12)
         denom = np.outer(sigma_i, sigma_i)
         S = np.exp(-(dists ** 2) / denom)
         if knn_sparsify:
-            nn = np.argsort(dists, axis=1)[:, 1 : k + 1]
+            nn = _other_neighbors(dists, k)
             mask = np.zeros((n, n), dtype=bool)
             rows = np.repeat(np.arange(n), k)
             mask[rows, nn.ravel()] = True
@@ -228,6 +237,46 @@ def _partition_block_count(cut: np.ndarray) -> int:
             assigned |= cut[i].astype(bool)
             count += 1
     return count
+
+
+def decode_reciprocal(Y, bound):
+    """Yield coarse-to-fine co-membership masks given Y and an error bound.
+
+    No weights, layer count, true cuts or minimum weight are inputs.
+    Assumes unnormalised reciprocal block counts. Recovery is guaranteed
+    in exact arithmetic when bound < min(weight)/2. Invalid masks outside
+    the guarantee raise ValueError. A valid output alone is no certificate.
+    """
+    Y = np.asarray(Y, dtype=float)
+    if Y.ndim != 2 or not len(Y) or Y.shape[0] != Y.shape[1] or not np.isfinite(Y).all():
+        raise ValueError("expected a nonempty finite square matrix")
+    if not np.isfinite(bound) or bound < 0:
+        raise ValueError("expected a finite nonnegative error bound")
+    previous = 0
+    cumulative = 0.0
+    while True:
+        cut = Y > cumulative + bound
+        if not cut.any():
+            if not previous:
+                raise ValueError("no positive layer")
+            return
+        if not cut.diagonal().all() or not np.array_equal(cut, cut.T):
+            raise ValueError("invalid diagonal or symmetry")
+        # Each row belongs to one class. Checking each class costs O(n^2)
+        # in total because valid classes have disjoint row sets.
+        seen = np.zeros(len(Y), dtype=bool)
+        count = 0
+        for i, block in enumerate(cut):
+            if not seen[i]:
+                if np.any(block & seen) or not np.all(cut[block] == block):
+                    raise ValueError("invalid equivalence classes")
+                seen |= block
+                count += 1
+        if count <= previous:
+            raise ValueError("non-distinct layers")
+        previous = count
+        cumulative += 1.0 / count
+        yield cut
 
 
 def granule_count(E_tilde, lam):
