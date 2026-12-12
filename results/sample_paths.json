@@ -1,0 +1,50 @@
+[
+  {
+    "sample_index": 285,
+    "class": "seborrheic dermatitis",
+    "cross_minus_within": 0.029570716911957298,
+    "granule_sizes": [
+      94,
+      94,
+      93,
+      72,
+      29,
+      27,
+      2,
+      2,
+      1
+    ]
+  },
+  {
+    "sample_index": 294,
+    "class": "psoriasis",
+    "cross_minus_within": 0.0011261261261261007,
+    "granule_sizes": [
+      129,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "sample_index": 18,
+    "class": "lichen planus",
+    "cross_minus_within": 0.0,
+    "granule_sizes": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  }
+]

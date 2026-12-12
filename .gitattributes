@@ -1,0 +1,14 @@
+# Keep the exact submission bytes on every platform, including the inputs
+# covered by the SHA-256 checks in results/environment.json.
+/.gitattributes text eol=lf
+/README.md -text
+/requirements.txt -text
+/*.py -text
+/tests/*.py -text
+/data/*.data -text
+/data/README.md -text
+/figures/*.svg -text
+/figures/*.pdf binary
+/figures/*.png binary
+/results/*.json -text
+/tables/*.tex -text

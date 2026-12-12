@@ -1,0 +1,70 @@
+"""Regression checks for the manuscript construction and its recovery rule."""
+import unittest
+import numpy as np
+from mgfgr import mgfgr_fusion, max_min_closure, single_granularity_vector
+from run_section5_2 import fuzzy_cmeans
+
+
+class FuzzyCMeansTests(unittest.TestCase):
+    def test_convergence_accepts_updated_memberships(self):
+        X = np.array([[0.], [.1], [2.], [2.1]])
+        # An intentionally loose tolerance stops after exactly one update.
+        # The answer must be the new assignment, even on this early return.
+        U = np.random.RandomState(0).rand(len(X), 2)
+        U /= U.sum(axis=1, keepdims=True)
+        centers = np.average(X[:, 0, None] * np.ones_like(U), axis=0, weights=U**2)
+        expected = np.argmin(np.abs(X - centers), axis=1)
+        self.assertFalse(np.array_equal(expected, U.argmax(axis=1)))
+        np.testing.assert_array_equal(fuzzy_cmeans(X, 2, tol=2.), expected)
+        np.testing.assert_array_equal(fuzzy_cmeans(X, 2, max_iter=1, tol=0.), expected)
+
+
+class FusionRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.E = np.array([[1, .8, .2], [.8, 1, .2], [.2, .2, 1]])
+
+    def test_one_block_layer_is_included(self):
+        np.testing.assert_array_equal(mgfgr_fusion(self.E, [0]), np.ones((3, 3)))
+
+    def test_distinct_thresholds_with_same_partition_count_once(self):
+        np.testing.assert_array_equal(mgfgr_fusion(self.E, [.5]),
+                                      mgfgr_fusion(self.E, [.6, .5, .5]))
+
+    def test_repeated_one_block_layer_counted_once(self):
+        np.testing.assert_array_equal(mgfgr_fusion(self.E, [0, .1, .5]),
+                                      mgfgr_fusion(self.E, [0, .5]))
+
+    def test_single_object_endpoint(self):
+        np.testing.assert_array_equal(mgfgr_fusion(np.ones((1, 1)), [0, 1]), [[1]])
+
+    def test_invalid_threshold_sets(self):
+        for thresholds in ([], [-.1], [1.1], [np.nan]):
+            with self.subTest(thresholds=thresholds), self.assertRaises(ValueError):
+                mgfgr_fusion(self.E, thresholds)
+
+    def test_first_paper_example(self):
+        groups = np.array([0, 0, 0, 1, 1, 1])
+        E = np.where(groups[:, None] == groups[None, :], .9, .7)
+        np.fill_diagonal(E, 1)
+        V = mgfgr_fusion(E, [.7, .85, .95])
+        np.testing.assert_allclose(V[0], [5/3, 3/2, 3/2, 1, 1, 1])
+        self.assertGreaterEqual(np.linalg.eigvalsh(V).min(), -1e-12)
+
+    def test_second_paper_example_and_all_recovered_cuts(self):
+        S = np.array([[1,.90,.60,.30,.32,.28], [.90,1,.85,.34,.35,.30],
+                      [.60,.85,1,.45,.38,.33], [.30,.34,.45,1,.88,.58],
+                      [.32,.35,.38,.88,1,.84], [.28,.30,.33,.58,.84,1]])
+        E = max_min_closure(S)
+        thresholds = [.45, .84, .85, .88, .90]
+        V = mgfgr_fusion(E, thresholds)
+        np.testing.assert_allclose(V[0], [137/60, 137/60, 11/6, 1, 1, 1])
+        prefix = np.cumsum([1, 1/2, 1/3, 1/4, 1/5])
+        np.testing.assert_allclose(np.unique(V), prefix)
+        for cutoff, lam in zip(prefix, thresholds):
+            np.testing.assert_array_equal(V >= cutoff - 1e-12,
+                                          single_granularity_vector(E, lam).astype(bool))
+        np.testing.assert_allclose(mgfgr_fusion(E, [.40] + thresholds), V)
+
+
+if __name__ == '__main__':
+    unittest.main()

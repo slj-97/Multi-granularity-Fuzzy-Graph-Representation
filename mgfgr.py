@@ -219,10 +219,20 @@ def single_granularity_vector(E_tilde, lam):
     return (E_tilde >= lam).astype(np.float64)
 
 
+def _partition_block_count(cut: np.ndarray) -> int:
+    """Count classes of an equivalence matrix in O(n^2) by unassigned rows."""
+    assigned = np.zeros(cut.shape[0], dtype=bool)
+    count = 0
+    for i in range(cut.shape[0]):
+        if not assigned[i]:
+            assigned |= cut[i].astype(bool)
+            count += 1
+    return count
+
+
 def granule_count(E_tilde, lam):
-    """Number of equivalence classes (distinct rows) at threshold lambda."""
-    v = single_granularity_vector(E_tilde, lam)
-    return len(np.unique(v, axis=0))
+    """Number of equivalence classes at a cut of a fuzzy equivalence relation."""
+    return _partition_block_count(single_granularity_vector(E_tilde, lam))
 
 
 # ---------------------------------------------------------------------------
@@ -230,30 +240,32 @@ def granule_count(E_tilde, lam):
 # ---------------------------------------------------------------------------
 
 
-def mgfgr_fusion(E_tilde, lambdas):
-    """Weighted multi-granularity fusion.
+def mgfgr_fusion(E_tilde: np.ndarray, lambdas) -> np.ndarray:
+    """Sum each distinct cut partition once, weighted by reciprocal block count.
 
-    V(x) = sum_{lambda in Lambda} omega_lambda * v_lambda(x)
-    where omega_lambda = 1 / |FGS_lambda|  (coarser -> larger weight).
-
-    ``v_lambda`` is the crisp 0/1 co-membership matrix of the partition
-    ``FGS_lambda``, so V is a function of the selected *partitions* alone -- the
-    graded (fuzzy) closure degrees are discarded at the cut.  A genuinely fuzzy
-    variant would accumulate the soft degrees ``E_tilde`` gated by each cut
-    instead of the binary indicator; that is left as a separate, to-be-validated
-    design (it changes the method, not just its labelling).
-
-    Returns (n, n) fusion matrix V.
+    The input relation must be a fuzzy equivalence relation. Its cuts form a
+    nested chain, so equal block counts mean equal partitions. Sorting the
+    thresholds and tracking the previous count implements Algorithm 1 without
+    storing every cut. A one-block partition contributes the all-ones matrix.
     """
     n = E_tilde.shape[0]
+    if E_tilde.ndim != 2 or E_tilde.shape != (n, n) or n == 0:
+        raise ValueError("E_tilde must be a nonempty square matrix")
+    thresholds = np.asarray(list(lambdas), dtype=float)
+    if (thresholds.ndim != 1 or thresholds.size == 0
+            or not np.isfinite(thresholds).all()
+            or np.any((thresholds < 0) | (thresholds > 1))):
+        raise ValueError("lambdas must be a nonempty finite subset of [0, 1]")
     V = np.zeros((n, n), dtype=np.float64)
-    for lam in lambdas:
+    previous_count = 0
+    for lam in np.unique(thresholds):
         v_lam = single_granularity_vector(E_tilde, lam)
-        n_granules = len(np.unique(v_lam, axis=0))
-        if n_granules <= 1:
+        n_granules = _partition_block_count(v_lam)
+        if n_granules == previous_count:
             continue
         omega = 1.0 / n_granules
         V += omega * v_lam
+        previous_count = n_granules
     return V
 
 
@@ -325,7 +337,8 @@ def evaluate_clustering(y_true, y_pred):
     }
 
 
-def run_kmeans(X, n_clusters, y_true, n_runs=50, random_seed=0):
+def run_kmeans(X, n_clusters, y_true, n_runs=50, random_seed=0,
+               run_records: list[dict] | None = None):
     """Run k-means n_runs times with independent random seeds.
 
     Returns (mean_metrics, std_metrics) as dicts.
@@ -335,6 +348,9 @@ def run_kmeans(X, n_clusters, y_true, n_runs=50, random_seed=0):
         km = KMeans(n_clusters=n_clusters, n_init=1, random_state=random_seed + i)
         labels = km.fit_predict(X)
         m = evaluate_clustering(y_true, labels)
+        if run_records is not None:
+            run_records.append({"seed": random_seed + i,
+                                "labels": labels.tolist(), **m})
         for k, v in m.items():
             all_metrics[k].append(v)
     mean_metrics = {k: np.mean(v) for k, v in all_metrics.items()}
@@ -342,14 +358,16 @@ def run_kmeans(X, n_clusters, y_true, n_runs=50, random_seed=0):
     return mean_metrics, std_metrics
 
 
-def evaluate_representation(V, y_true, C, n_runs=50, random_seed=0):
+def evaluate_representation(V, y_true, C, n_runs=50, random_seed=0,
+                            run_records: list[dict] | None = None):
     """Run k-means on representation V, return (mean, std) of metrics.
 
     V: (n, n) or (n, d) representation matrix.
     y_true: ground truth labels (0-indexed).
     C: number of clusters (= number of true classes).
     """
-    return run_kmeans(V, n_clusters=C, y_true=y_true, n_runs=n_runs, random_seed=random_seed)
+    return run_kmeans(V, n_clusters=C, y_true=y_true, n_runs=n_runs,
+                      random_seed=random_seed, run_records=run_records)
 
 
 # ---------------------------------------------------------------------------

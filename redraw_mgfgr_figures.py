@@ -4,9 +4,11 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Ellipse, FancyBboxPatch
+from mgfgr import mgfgr_fusion
 
 
-OUT = Path(__file__).resolve().parent
+OUT = Path(__file__).resolve().parent / "figures"
+OUT.mkdir(exist_ok=True)
 
 mpl.rcParams.update(
     {
@@ -30,17 +32,10 @@ LIGHT_BLUE = "#DCE8F5"
 LIGHT_ORANGE = "#F3E3CA"
 
 
-V = np.array(
-    [
-        [5 / 3, 3 / 2, 3 / 2, 1, 1, 1],
-        [3 / 2, 5 / 3, 3 / 2, 1, 1, 1],
-        [3 / 2, 3 / 2, 5 / 3, 1, 1, 1],
-        [1, 1, 1, 5 / 3, 3 / 2, 3 / 2],
-        [1, 1, 1, 3 / 2, 5 / 3, 3 / 2],
-        [1, 1, 1, 3 / 2, 3 / 2, 5 / 3],
-    ],
-    dtype=float,
-)
+GROUPS = np.array([0, 0, 0, 1, 1, 1])
+E = np.where(GROUPS[:, None] == GROUPS[None, :], 0.9, 0.7)
+np.fill_diagonal(E, 1.0)
+V = mgfgr_fusion(E, [0.7, 0.85, 0.95])
 
 
 def save(fig, stem):
@@ -100,7 +95,7 @@ def fig_granular_layers():
     ax.text(0.33, 1.38, r"$\lambda=0.85$", ha="right", va="center")
     ax.text(0.33, 0.28, r"$\lambda=0.70$", ha="right", va="center")
     ax.text(3.5, 2.72, "Nested granular layers", ha="center", va="center", weight="bold")
-    save(fig, "fig7_granular")
+    save(fig, "fig7_nested_partitions")
 
 
 def fig_vector_components():
@@ -206,7 +201,7 @@ def main():
     fig_granular_layers()
     fig_vector_components()
     fig_embedding()
-    for stem in ("fig7_granular", "fig8_vector", "fig9_embedding"):
+    for stem in ("fig7_nested_partitions", "fig8_vector", "fig9_embedding"):
         assert (OUT / f"{stem}.pdf").exists()
 
 

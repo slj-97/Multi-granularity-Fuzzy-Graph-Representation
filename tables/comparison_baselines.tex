@@ -1,0 +1,19 @@
+\begin{table}[!htbp]
+\footnotesize
+  \centering
+  \caption{Clustering performance of MG-FGR alongside classical baselines (mean $\pm$ std over 50 runs). The table evaluates whether the fused representation preserves subtype information; the layer-wise traceability of MG-FGR is analysed in Section~\ref{sec:interpretability}. Best per column in \textbf{bold}, second best \underline{underlined}.}
+  \label{tab:cluster-comp}
+  \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Method} & \textbf{ARI} & \textbf{NMI} & \textbf{FMI} & \textbf{ACC} \\
+    \midrule
+    $k$-means & 0.6948 $\pm$ 0.1367 & 0.8376 $\pm$ 0.0631 & 0.7589 $\pm$ 0.1039 & 0.7401 $\pm$ 0.1209 \\
+    Spectral clustering & 0.6966 $\pm$ 0.0002 & \underline{0.8586 $\pm$ 0.0000} & 0.7569 $\pm$ 0.0002 & 0.7204 $\pm$ 0.0013 \\
+    Ward linkage & \underline{0.7310} & \textbf{0.8807} & \underline{0.7850} & \underline{0.7650} \\
+    Average linkage & 0.6655 & 0.8241 & 0.7715 & 0.7186 \\
+    Single linkage & 0.1982 & 0.4460 & 0.5293 & 0.4918 \\
+    Fuzzy $c$-means & 0.6276 $\pm$ 0.0858 & 0.7454 $\pm$ 0.0345 & 0.7359 $\pm$ 0.0448 & 0.7225 $\pm$ 0.0559 \\
+    MG-FGR (ours) & \textbf{0.7391 $\pm$ 0.0364} & 0.7891 $\pm$ 0.0242 & \textbf{0.7934 $\pm$ 0.0302} & \textbf{0.7891 $\pm$ 0.0324} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

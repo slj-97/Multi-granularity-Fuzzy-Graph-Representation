@@ -1,0 +1,10 @@
+{
+  "verified_label_vectors": 1403,
+  "metrics_per_vector": 4,
+  "verified_FCM_runs": 50,
+  "recovered_layers": 9,
+  "representation_NMI_rank": 2,
+  "NMI_rank": 5,
+  "input_and_code_hashes_match": true,
+  "summary_statistics_match": true
+}

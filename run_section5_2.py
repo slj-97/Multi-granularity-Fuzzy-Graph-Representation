@@ -11,8 +11,18 @@ Usage:  python run_section5_2.py
 
 from __future__ import annotations
 
+import hashlib
+import importlib.metadata
+import json
+import os
+import platform
 import warnings
 from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("MPLBACKEND", "Agg")
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
@@ -29,8 +39,10 @@ from sklearn.metrics import (
     normalized_mutual_info_score,
 )
 from sklearn.preprocessing import MinMaxScaler
+from threadpoolctl import threadpool_info, threadpool_limits
 
 from mgfgr import (
+    evaluate_clustering,
     evaluate_representation,
     gaussian_similarity,
     granule_count,
@@ -52,8 +64,24 @@ warnings.filterwarnings("ignore", message="KMeans is known to have a memory leak
 OUT = Path(__file__).resolve().parent
 FIG_DIR = OUT / "figures"
 TAB_DIR = OUT / "tables"
+RESULT_DIR = OUT / "results"
 FIG_DIR.mkdir(exist_ok=True)
 TAB_DIR.mkdir(exist_ok=True)
+RESULT_DIR.mkdir(exist_ok=True)
+
+
+def save_json(name: str, value) -> None:
+    """Persist the exact summaries and per-run records used for outputs."""
+    def convert(item):
+        if isinstance(item, np.ndarray):
+            return item.tolist()
+        if isinstance(item, np.generic):
+            return item.item()
+        raise TypeError(f"Cannot serialize {type(item).__name__}")
+    (RESULT_DIR / name).write_text(
+        json.dumps(value, indent=2, default=convert, allow_nan=False),
+        encoding="utf-8",
+    )
 
 # ---------------------------------------------------------------------------
 # matplotlib style
@@ -133,11 +161,11 @@ def load_dermatology():
 
     class_names = [
         "psoriasis",
-        "seboreic_dermatitis",
-        "lichen_planus",
-        "pityriasis_rosea",
-        "cronic_dermatitis",
-        "pityriasis_rubra_pilaris",
+        "seborrheic dermatitis",
+        "lichen planus",
+        "pityriasis rosea",
+        "chronic dermatitis",
+        "pityriasis rubra pilaris",
     ]
     return X, y, feature_names, class_names
 
@@ -227,7 +255,9 @@ def load_primary_tumor():
 # ---------------------------------------------------------------------------
 
 
-def fuzzy_cmeans(X, n_clusters, m=2.0, max_iter=100, tol=1e-4, random_state=0):
+def fuzzy_cmeans(X: np.ndarray, n_clusters: int, m: float = 2.0,
+                 max_iter: int = 100, tol: float = 1e-4,
+                 random_state: int = 0) -> np.ndarray:
     """Minimal fuzzy c-means. Returns hard cluster labels."""
     rng = np.random.RandomState(random_state)
     n, d = X.shape
@@ -249,9 +279,10 @@ def fuzzy_cmeans(X, n_clusters, m=2.0, max_iter=100, tol=1e-4, random_state=0):
         inv_dist = dist ** (-1.0 / (m - 1.0))
         U_new = inv_dist / inv_dist.sum(axis=1, keepdims=True)
 
-        if np.abs(U_new - U).max() < tol:
-            break
+        delta = np.abs(U_new - U).max()
         U = U_new
+        if delta < tol:
+            break
 
     return np.argmax(U, axis=1)
 
@@ -270,8 +301,11 @@ def run_baseline_clustering(X, y_true, C, n_runs=N_RUNS):
     n = X.shape[0]
 
     # -- k-means on raw features --
-    mean_m, std_m = run_kmeans(X, n_clusters=C, y_true=y_true, n_runs=n_runs)
-    results["k-means (raw)"] = {"metrics_mean": mean_m, "metrics_std": std_m}
+    raw_runs = []
+    mean_m, std_m = run_kmeans(X, n_clusters=C, y_true=y_true, n_runs=n_runs,
+                              run_records=raw_runs)
+    results["k-means (raw)"] = {"metrics_mean": mean_m, "metrics_std": std_m,
+                                "runs": raw_runs}
 
     # -- spectral clustering --
     # Standard RBF spectral clustering with the median-distance bandwidth
@@ -282,17 +316,21 @@ def run_baseline_clustering(X, y_true, C, n_runs=N_RUNS):
         sigma = 1.0
     rbf_gamma = 1.0 / (2.0 * sigma ** 2)
     ari_list, nmi_list, fmi_list, acc_list = [], [], [], []
+    spectral_runs = []
     for seed in range(n_runs):
         sc = SpectralClustering(
             n_clusters=C, affinity="rbf", gamma=rbf_gamma,
-            random_state=seed, assign_labels="kmeans",
+            random_state=seed, assign_labels="kmeans", n_init=10,
         )
         labels = sc.fit_predict(X)
+        spectral_runs.append({"seed": seed, "labels": labels.tolist(),
+                              **evaluate_clustering(y_true, labels)})
         ari_list.append(adjusted_rand_score(y_true, labels))
         nmi_list.append(normalized_mutual_info_score(y_true, labels))
         fmi_list.append(fowlkes_mallows_score(y_true, labels))
         acc_list.append(cluster_accuracy(y_true, labels))
     results["spectral"] = {
+        "runs": spectral_runs,
         "metrics_mean": {
             "ARI": np.mean(ari_list), "NMI": np.mean(nmi_list),
             "FMI": np.mean(fmi_list), "ACC": np.mean(acc_list),
@@ -313,17 +351,22 @@ def run_baseline_clustering(X, y_true, C, n_runs=N_RUNS):
             "FMI": fowlkes_mallows_score(y_true, labels),
             "ACC": cluster_accuracy(y_true, labels),
         }
-        results[method_name] = {"metrics_mean": m, "metrics_std": {k: 0.0 for k in m}}
+        results[method_name] = {"metrics_mean": m, "metrics_std": {k: 0.0 for k in m},
+                                "runs": [{"seed": None, "labels": labels.tolist(), **m}]}
 
     # -- fuzzy c-means --
     ari_list, nmi_list, fmi_list, acc_list = [], [], [], []
+    fcm_runs = []
     for seed in range(n_runs):
         labels = fuzzy_cmeans(X, n_clusters=C, random_state=seed)
+        fcm_runs.append({"seed": seed, "labels": labels.tolist(),
+                         **evaluate_clustering(y_true, labels)})
         ari_list.append(adjusted_rand_score(y_true, labels))
         nmi_list.append(normalized_mutual_info_score(y_true, labels))
         fmi_list.append(fowlkes_mallows_score(y_true, labels))
         acc_list.append(cluster_accuracy(y_true, labels))
     results["FCM"] = {
+        "runs": fcm_runs,
         "metrics_mean": {
             "ARI": np.mean(ari_list), "NMI": np.mean(nmi_list),
             "FMI": np.mean(fmi_list), "ACC": np.mean(acc_list),
@@ -357,18 +400,22 @@ def section_5_2_3(datasets):
         pipe = run_mgfgr_pipeline(X, y)
 
         # MG-FGR evaluation
-        mgfgr_mean, mgfgr_std = evaluate_representation(pipe["V"], y, pipe["C"])
+        mgfgr_runs = []
+        mgfgr_mean, mgfgr_std = evaluate_representation(
+            pipe["V"], y, pipe["C"], run_records=mgfgr_runs)
         print(f"    MG-FGR ARI={mgfgr_mean['ARI']:.4f} +/- {mgfgr_std['ARI']:.4f}")
 
         # baselines
         print(f"  [5.2.3] {ds_name}: running baselines ...")
         baseline_results = run_baseline_clustering(X, y, pipe["C"])
-        baseline_results["MG-FGR"] = {"metrics_mean": mgfgr_mean, "metrics_std": mgfgr_std}
+        baseline_results["MG-FGR"] = {"metrics_mean": mgfgr_mean, "metrics_std": mgfgr_std,
+                                      "runs": mgfgr_runs}
 
         all_results[ds_name] = baseline_results
 
     # Write LaTeX table
     _write_comparison_table(all_results)
+    save_json("comparison.json", all_results)
     return all_results
 
 
@@ -384,9 +431,9 @@ METHOD_DISPLAY = {
 }
 
 
-def _fmt_cell(mean, std, best, second):
+def _fmt_cell(mean: float, std: float | None, best: float, second: float | None) -> str:
     """Format a 'mean ± std' cell, bolding the best and underlining 2nd best."""
-    cell = f"{mean:.4f} $\\pm$ {std:.4f}"
+    cell = f"{mean:.4f}" if std is None else f"{mean:.4f} $\\pm$ {std:.4f}"
     if mean == best:
         return r"\textbf{" + cell + r"}"
     if second is not None and mean == second:
@@ -423,9 +470,9 @@ def _write_comparison_table(all_results):
 
     for ds in datasets_names:
         lines.append(r"    \midrule")
-        lines.append(r"    \multicolumn{" + str(len(metrics) + 1)
-                     + r"}{c}{\textit{" + ds + r"}} \\")
-        lines.append(r"    \midrule")
+        if len(datasets_names) > 1:
+            lines.append(r"    \multicolumn{" + str(len(metrics) + 1)
+                         + r"}{c}{\textit{" + ds + r"}} \\")
 
         # per-metric best / second-best within this dataset (higher is better)
         best, second = {}, {}
@@ -442,6 +489,8 @@ def _write_comparison_table(all_results):
             for metric in metrics:
                 mean = all_results[ds][method]["metrics_mean"][metric]
                 std = all_results[ds][method]["metrics_std"][metric]
+                if len(all_results[ds][method]["runs"]) == 1:
+                    std = None
                 row += " & " + _fmt_cell(mean, std, best[metric], second[metric])
             row += r" \\"
             lines.append(row)
@@ -474,30 +523,45 @@ def section_5_2_4(pipe, y_true, C):
 
     # -- single-coarse --
     v_coarse = single_granularity_vector(E_tilde, single["coarse"])
-    mean_m, std_m = run_kmeans(v_coarse, n_clusters=C, y_true=y_true)
-    variants["Single-coarse"] = {"mean": mean_m, "std": std_m}
+    runs = []
+    mean_m, std_m = run_kmeans(v_coarse, n_clusters=C, y_true=y_true, run_records=runs)
+    variants["Single-coarse"] = {"mean": mean_m, "std": std_m, "runs": runs}
 
     # -- single-medium --
     v_medium = single_granularity_vector(E_tilde, single["medium"])
-    mean_m, std_m = run_kmeans(v_medium, n_clusters=C, y_true=y_true)
-    variants["Single-medium"] = {"mean": mean_m, "std": std_m}
+    runs = []
+    mean_m, std_m = run_kmeans(v_medium, n_clusters=C, y_true=y_true, run_records=runs)
+    variants["Single-medium"] = {"mean": mean_m, "std": std_m, "runs": runs}
 
     # -- single-fine --
     v_fine = single_granularity_vector(E_tilde, single["fine"])
-    mean_m, std_m = run_kmeans(v_fine, n_clusters=C, y_true=y_true)
-    variants["Single-fine"] = {"mean": mean_m, "std": std_m}
+    runs = []
+    mean_m, std_m = run_kmeans(v_fine, n_clusters=C, y_true=y_true, run_records=runs)
+    variants["Single-fine"] = {"mean": mean_m, "std": std_m, "runs": runs}
+
+    # Direct representation of the same fuzzy equivalence relation.
+    runs = []
+    mean_m, std_m = run_kmeans(E_tilde, n_clusters=C, y_true=y_true, run_records=runs)
+    variants["Closure rows"] = {"mean": mean_m, "std": std_m, "runs": runs}
 
     # -- equal-weight fusion --
     V_equal = np.zeros((n, n), dtype=np.float64)
+    seen = set()
     for lam in lambdas_full:
         v_lam = single_granularity_vector(E_tilde, lam)
+        signature = v_lam.tobytes()
+        if signature in seen:
+            continue
+        seen.add(signature)
         V_equal += v_lam
-    mean_m, std_m = run_kmeans(V_equal, n_clusters=C, y_true=y_true)
-    variants["Equal-weight"] = {"mean": mean_m, "std": std_m}
+    runs = []
+    mean_m, std_m = run_kmeans(V_equal, n_clusters=C, y_true=y_true, run_records=runs)
+    variants["Equal-weight"] = {"mean": mean_m, "std": std_m, "runs": runs}
 
     # -- MG-FGR (weighted) --
-    mean_m, std_m = run_kmeans(pipe["V"], n_clusters=C, y_true=y_true)
-    variants["MG-FGR"] = {"mean": mean_m, "std": std_m}
+    runs = []
+    mean_m, std_m = run_kmeans(pipe["V"], n_clusters=C, y_true=y_true, run_records=runs)
+    variants["MG-FGR"] = {"mean": mean_m, "std": std_m, "runs": runs}
 
     # Print
     print("\n  [5.2.4] Single-granularity ablation:")
@@ -510,17 +574,19 @@ def section_5_2_4(pipe, y_true, C):
 
     # Bar chart
     _plot_ablation_barchart(variants)
+    save_json("ablation.json", variants)
 
     return variants
 
 
 def _write_ablation_table(variants):
     metrics = ["ARI", "NMI", "FMI", "ACC"]
-    order = ["Single-coarse", "Single-medium", "Single-fine", "Equal-weight", "MG-FGR"]
+    order = ["Single-coarse", "Single-medium", "Single-fine", "Closure rows", "Equal-weight", "MG-FGR"]
     display = {
         "Single-coarse": "Single-coarse",
         "Single-medium": "Single-medium",
         "Single-fine": "Single-fine",
+        "Closure rows": "Closure rows",
         "Equal-weight": "Equal-weight fusion",
         "MG-FGR": r"\textbf{MG-FGR (ours)}",
     }
@@ -559,7 +625,7 @@ def _write_ablation_table(variants):
 
 
 def _plot_ablation_barchart(variants):
-    names = ["Single-coarse", "Single-medium", "Single-fine", "Equal-weight", "MG-FGR"]
+    names = ["Single-coarse", "Single-medium", "Single-fine", "Closure rows", "Equal-weight", "MG-FGR"]
     ari_mean = [variants[n]["mean"]["ARI"] for n in names]
     ari_std = [variants[n]["std"]["ARI"] for n in names]
     nmi_mean = [variants[n]["mean"]["NMI"] for n in names]
@@ -625,8 +691,8 @@ def _fig_layerwise_ari(E_tilde, lambdas, y_true):
     ax1.plot(lambdas, ari_vals, "o-", color=color1, lw=1.2, ms=5, label="ARI")
     ax1.set_xlabel(r"$\lambda$", fontsize=11)
     ax1.set_ylabel("ARI", color=color1, fontsize=11)
-    ax1.set_ylim(-0.15, 1.30)
-    ax1.set_yticks([0.0, 0.4, 0.8, 1.2])
+    ax1.set_ylim(-0.06, 1.04)
+    ax1.set_yticks([0, .2, .4, .6, .8, 1])
     ax1.tick_params(axis="both", direction="in", top=False, right=False,
                     which="both", labelsize=9)
     ax1.tick_params(axis="y", labelcolor=color1)
@@ -636,8 +702,8 @@ def _fig_layerwise_ari(E_tilde, lambdas, y_true):
     ax2 = ax1.twinx()
     color2 = ORANGE
     ax2.plot(lambdas, n_gr_vals, "s--", color=color2, lw=1.2, ms=5,
-             label=r"$|FGS_\lambda|$")
-    ax2.set_ylabel(r"$|FGS_\lambda|$", color=color2, fontsize=11)
+             label=r"$|P_\lambda|$")
+    ax2.set_ylabel(r"$|P_\lambda|$", color=color2, fontsize=11)
     ax2.tick_params(axis="both", direction="in", top=False, left=False,
                     which="both", labelsize=9)
     ax2.tick_params(axis="y", labelcolor=color2)
@@ -657,6 +723,7 @@ def _fig_layerwise_ari(E_tilde, lambdas, y_true):
         fig.savefig(FIG_DIR / f"fig_layerwise_ari{fmt}", bbox_inches="tight", dpi=600)
     plt.close(fig)
     print(f"  -> saved {FIG_DIR / 'fig_layerwise_ari.pdf'}")
+    save_json("layerwise.json", {"lambdas": lambdas, "ARI": ari_vals, "blocks": n_gr_vals})
 
 
 def _fig_heatmaps(E_tilde, single_layers, y_true):
@@ -671,7 +738,7 @@ def _fig_heatmaps(E_tilde, single_layers, y_true):
 
     fig, axes = plt.subplots(1, 3, figsize=(7.5, 2.6),
                              constrained_layout=True)
-    for ax, lam, name in zip(axes, lambdas_sel, lam_names):
+    for letter, ax, lam, name in zip("abc", axes, lambdas_sel, lam_names):
         v = single_granularity_vector(E_tilde, lam)
         v_sorted = v[sort_idx][:, sort_idx]
         im = ax.imshow(v_sorted, cmap=mpl.colors.ListedColormap(["#F5F5F5", BLUE]),
@@ -683,10 +750,10 @@ def _fig_heatmaps(E_tilde, single_layers, y_true):
             ax.axvline(x=b + 0.5, color="#C44E52", lw=0.6, alpha=1.0)
 
         n_gr = granule_count(E_tilde, lam)
-        ax.set_title(f"{name.capitalize()}  "
-                     + r"$\lambda=" + f"{lam:.3f}$  "
-                     + r"$|FGS|=" + f"{n_gr}$",
-                     fontsize=8)
+        ax.set_title(f"({letter}) {name.capitalize()}  "
+                     + r"$\lambda\approx " + f"{lam:.3f}$  "
+                     + r"$|P_\lambda|=" + f"{n_gr}$",
+                     fontsize=8.5)
         ax.set_xticks([])
         ax.set_yticks([])
 
@@ -731,7 +798,7 @@ def _fig_merging_paths(E_tilde, lambdas, V, y_true, class_names):
     plt.rcParams["font.size"] = 10
 
     fig, axes = plt.subplots(1, 3, figsize=(7.5, 2.8))
-    for ax, idx in zip(axes, borderline_idx):
+    for letter, ax, idx in zip("abc", axes, borderline_idx):
         n_members = []
         for lam in lambdas:
             v = single_granularity_vector(E_tilde, lam)
@@ -744,16 +811,22 @@ def _fig_merging_paths(E_tilde, lambdas, V, y_true, class_names):
         for spine in ax.spines.values():
             spine.set_linewidth(0.8)
         true_class = class_names[y_true[idx]]
-        ax.set_title(f"Sample {idx} ({true_class})", fontsize=10, fontweight="bold")
+        ax.set_title(f"({letter}) Sample {idx}\n{true_class}", fontsize=10, fontweight="bold")
         ax.grid(color="#E2E2E2", lw=0.4)
 
-    fig.suptitle("Merging paths of borderline samples (Dermatology)",
+    fig.suptitle("Granule sizes across thresholds for three selected samples",
                  fontweight="bold", fontsize=12)
     fig.tight_layout()
     for fmt in [".pdf", ".png", ".svg"]:
         fig.savefig(FIG_DIR / f"fig_merging_paths{fmt}", bbox_inches="tight", dpi=600)
     plt.close(fig)
     print(f"  -> saved {FIG_DIR / 'fig_merging_paths.pdf'}")
+    save_json("sample_paths.json", [
+        {"sample_index": int(idx), "class": class_names[y_true[idx]],
+         "cross_minus_within": float(scores[idx]),
+         "granule_sizes": [int(single_granularity_vector(E_tilde, l)[idx].sum()) for l in lambdas]}
+        for idx in borderline_idx
+    ])
 
 
 def _fig_V_heatmap(V, y_true, class_names):
@@ -815,6 +888,7 @@ def section_5_2_6(X, y_true, pipe):
     ]
 
     all_curves = {name: {"mean": [], "std": []} for name, _ in method_configs}
+    draw_records = []
 
     for eps in epsilons:
         print(f"  [5.2.6] epsilon = {eps:.2f}")
@@ -830,6 +904,9 @@ def section_5_2_6(X, y_true, pipe):
             E_n = max_min_closure(S_n)
             lam_n = select_lambdas(E_n, max_layers=15)
             single_n = select_single_layers(E_n, lam_n, C)
+            draw = {"epsilon": eps, "repeat": rep, "noise_seed": 2026,
+                    "kmeans_seed": 2026, "n_init": 10,
+                    "lambdas": lam_n, "methods": {}}
 
             for method_name, config in method_configs:
                 if config == "raw":
@@ -843,6 +920,9 @@ def section_5_2_6(X, y_true, pipe):
                 labels = km.fit_predict(rep_mat)
                 ari = adjusted_rand_score(y_true, labels)
                 ari_per_method[method_name].append(ari)
+                draw["methods"][method_name] = {
+                    "labels": labels.tolist(), **evaluate_clustering(y_true, labels)}
+            draw_records.append(draw)
 
         for method_name, _ in method_configs:
             arr = np.array(ari_per_method[method_name])
@@ -854,6 +934,8 @@ def section_5_2_6(X, y_true, pipe):
 
     # LaTeX table
     _write_robustness_table(epsilons, all_curves)
+    save_json("robustness.json", {"epsilons": epsilons, "curves": all_curves,
+                                   "draws": draw_records})
 
     return all_curves
 
@@ -932,11 +1014,14 @@ def section_k_sensitivity(X, y_true, C, ks=(3, 5, 7, 10, 15, 20, 30, 40)):
     """
     print("\n  [5.2.7] Sensitivity to neighbour count k:")
     ari_m, ari_s, nmi_m, nmi_s = [], [], [], []
+    run_records = {}
     for k in ks:
         S = gaussian_similarity(X, n_neighbors=k, knn_sparsify=True)
         E = max_min_closure(S)
         V = mgfgr_fusion(E, select_lambdas(E))
-        m, s = evaluate_representation(V, y_true, C, n_runs=N_RUNS)
+        runs = []
+        m, s = evaluate_representation(V, y_true, C, n_runs=N_RUNS, run_records=runs)
+        run_records[str(k)] = runs
         ari_m.append(m["ARI"]); ari_s.append(s["ARI"])
         nmi_m.append(m["NMI"]); nmi_s.append(s["NMI"])
         print(f"    k={k:2d}  ARI={m['ARI']:.4f} +/- {s['ARI']:.4f}  "
@@ -949,6 +1034,9 @@ def section_k_sensitivity(X, y_true, C, ks=(3, 5, 7, 10, 15, 20, 30, 40)):
 
     _plot_k_sensitivity(ks, ari_m, ari_s, nmi_m, nmi_s, ward_ari)
     _write_k_sensitivity_table(ks, ari_m, ari_s, nmi_m, nmi_s)
+    save_json("sensitivity.json", {"ks": list(ks), "ari_mean": ari_m,
+                                    "ari_std": ari_s, "nmi_mean": nmi_m,
+                                    "nmi_std": nmi_s, "runs": run_records})
     return {"ks": list(ks), "ari_mean": ari_m, "ari_std": ari_s,
             "nmi_mean": nmi_m, "nmi_std": nmi_s, "ward_ari": ward_ari}
 
@@ -997,8 +1085,7 @@ def _write_k_sensitivity_table(ks, ari_m, ari_s, nmi_m, nmi_s):
     lines.append(r"\footnotesize")
     lines.append(r"  \centering")
     lines.append(r"  \caption{MG-FGR sensitivity to the neighbour count $k$ on Dermatology "
-                 r"(mean $\pm$ std over " + str(N_RUNS) + r" runs). $k=7$ is the "
-                 r"Zelnik-Manor \& Perona default.}")
+                  r"(mean $\pm$ std over " + str(N_RUNS) + r" runs).}")
     lines.append(r"  \label{tab:k_sensitivity}")
     lines.append(r"  \begin{tabular}{l" + "c" * len(ks) + "}")
     lines.append(r"    \toprule")
@@ -1036,20 +1123,24 @@ def main():
     datasets["Dermatology"] = (X_derm, y_derm, feat_derm, class_derm)
     print(f"    X={X_derm.shape}, y={len(np.unique(y_derm))} classes")
 
-    
-    for ds_name, loader in extra_loaders:
-        print(f"  Loading {ds_name} ...")
-        X, y, feat, cls = loader()
-        X = MinMaxScaler().fit_transform(X)
-        datasets[ds_name] = (X, y, feat, cls)
-        print(f"    X={X.shape}, y={len(np.unique(y))} classes")
+    save_json("environment.json", {
+        "python": platform.python_version(), "platform": platform.platform(),
+        "packages": {p: importlib.metadata.version(p) for p in
+                     ["numpy", "scipy", "scikit-learn", "pandas", "matplotlib", "threadpoolctl"]},
+        "threadpools": threadpool_info(), "seeds": list(range(N_RUNS)),
+        "noise_seed": 2026,
+        "sha256": {p: hashlib.sha256((OUT / p).read_bytes()).hexdigest() for p in
+                   ["mgfgr.py", "run_section5_2.py", "data/dermatology.data"]},
+    })
 
     # ---- Run MG-FGR on flagship ----
     print("\n[Running MG-FGR on Dermatology (flagship)]")
     pipe_derm = run_mgfgr_pipeline(X_derm, y_derm)
     print(f"  Lambdas selected: {len(pipe_derm['lambdas'])} (max_layers=15)")
     for li in pipe_derm["layer_info"]:
-        print(f"    lambda={li['lambda']:.4f}  |FGS|={li['n_granules']}")
+        print(f"    lambda={li['lambda']!r}  blocks={li['n_granules']}")
+    save_json("selected_layers.json", {"layer_info": pipe_derm["layer_info"],
+                                        "single_layers": pipe_derm["single_layers"]})
     print(f"  Single layers: coarse={pipe_derm['single_layers']['coarse']:.4f}  "
           f"medium={pipe_derm['single_layers']['medium']:.4f}  "
           f"fine={pipe_derm['single_layers']['fine']:.4f}")
@@ -1093,4 +1184,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with threadpool_limits(limits=1):
+        main()
